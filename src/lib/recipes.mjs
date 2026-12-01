@@ -201,6 +201,12 @@ export function loadRecipesFromDisk(recipesDir = DEFAULT_RECIPES_DIR) {
 
     if (Array.isArray(frontmatter.pasos)) {
       frontmatter.pasos = frontmatter.pasos.map((p) => {
+        // Keystatic guarda solo el checkbox en un grupo de foto sin completar.
+        // No relajar la validación si el editor cargó cualquier otro dato.
+        if (p?.foto?.generadaConIA === false && Object.keys(p.foto).length === 1) {
+          const { foto, ...pasoSinFoto } = p;
+          return pasoSinFoto;
+        }
         if (p && p.foto && p.foto.archivo) {
           const stepImgPath = path.join(assetDir, p.foto.archivo);
           if (fs.existsSync(stepImgPath)) {

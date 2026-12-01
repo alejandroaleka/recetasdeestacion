@@ -252,7 +252,7 @@ Es un control de proceso, no de seguridad.
 
 ## 6. Administración
 
-**Estado: Acordado** el enfoque; **Pendiente** la puesta en marcha.
+**Estado: Implementado en desarrollo local.** Ver [arranque, carga y reapertura de un borrador](keystatic-local.md).
 
 El contenido se administra con **Keystatic**, con integración `@keystatic/astro`, en modo
 **`storage: local`**: el panel corre contra el servidor de desarrollo y escribe en el disco.
@@ -270,8 +270,9 @@ Sin base de datos, sin OAuth, sin token en el navegador.
 - Los guardados van a la rama configurada sin revisión, salvo que se use `branchPrefix` con
   pull request.
 
-**Pendiente obligatorio:** bloquear `/keystatic` y `/api/keystatic` en el build de producción.
-Debe **verificarse**, no suponerse.
+El build estático no incluye `/keystatic` ni `/api/keystatic`. El comando separado
+`npm run dev:keystatic` monta esas rutas únicamente en el editor local. La suite
+comprueba el guardado aislado y el rechazo de la ruta de escritura en producción.
 
 ### Ingesta con IA — retirada
 
