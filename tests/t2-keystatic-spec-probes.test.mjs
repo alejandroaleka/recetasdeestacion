@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-import { keystaticConfig } from '../keystatic.config.mjs';
+import { controles, keystaticConfig } from '../keystatic.config.mjs';
 import { resolveAdminRouteAccess, assertNoKeystaticInDist, buildDevIncompleteBanner } from '../src/lib/keystatic-guard.mjs';
 import { evaluateCatalogRecipes } from '../src/lib/recipes.mjs';
 
@@ -38,14 +38,17 @@ test('S3: el almacenamiento es local y no hay rutas/campos de ingesta por IA', (
   }
 });
 
-test('S3: los cinco campos obligatorios para publicar se guardan como borrador y avisan en español', () => {
+test('S3: los cinco controles obligatorios para publicar muestran el aviso de borrador en español', () => {
   const schema = keystaticConfig.collections.recetas.schema;
   for (const key of OBLIGATORIOS) {
     const field = schema[key];
     assert.ok(field, `existe ${key}`);
-    assert.equal(field.validation?.isRequired, false, `${key} no bloquea el guardado de borradores`);
-    assert.match(field.description ?? '', AVISO, `${key} declara el aviso de publicación`);
-    assert.match(field.description ?? '', /borrador|se omite|omit/i, `${key} explica la consecuencia`);
+    assert.equal(field.label, controles[key].label);
+    // El campo compuesto slug recibe el aviso en sus opciones de nombre.
+    const description = key === 'titulo' ? controles.titulo.description
+      : key === 'estado' ? field.Input({}).props.description : field.description;
+    assert.match(description, AVISO, `${key} declara el aviso de publicación`);
+    assert.match(description, /borrador.*se omite/i, `${key} explica la consecuencia`);
   }
 });
 

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { createReader } from '@keystatic/core/reader';
 import { keystaticConfig } from '../keystatic.config.mjs';
 import {
   isKeystaticAllowedInEnv,
@@ -13,22 +14,6 @@ import {
 } from '../src/lib/keystatic-guard.mjs';
 import { loadRecipesFromDisk, evaluateCatalogRecipes } from '../src/lib/recipes.mjs';
 import { loadSeasonalityCatalog } from '../src/lib/seasonality.mjs';
-
-const AVISO = 'Obligatorio para publicar';
-
-function collectNodes(node, acc = []) {
-  if (Array.isArray(node)) {
-    node.forEach((n) => collectNodes(n, acc));
-  } else if (node && typeof node === 'object') {
-    acc.push(node);
-    for (const v of Object.values(node)) collectNodes(v, acc);
-  }
-  return acc;
-}
-
-function findFieldByKey(config, key) {
-  return collectNodes(config).find((n) => n && n.key === key);
-}
 
 test('S3: keystaticConfig usa almacenamiento local y nunca github/cloud ni ingesta por IA', () => {
   assert.equal(keystaticConfig.storage.kind, 'local');
@@ -40,44 +25,41 @@ test('S3: keystaticConfig usa almacenamiento local y nunca github/cloud ni inges
   }
 });
 
-test('S3: los campos permiten guardar borradores (isRequired false) y los obligatorios avisan en español', () => {
-  const nodes = collectNodes(keystaticConfig);
-  const withValidation = nodes.filter((n) => n.validation !== undefined);
-  assert.ok(withValidation.length > 0, 'el esquema debe declarar validaciones');
-  for (const n of withValidation) {
-    assert.equal(n.validation.isRequired, false, `borrador libre: ${n.key ?? n.label} no debe bloquear guardado`);
-  }
-  for (const key of ['titulo', 'imagenPrincipal', 'ingredientes', 'pasos', 'estado']) {
-    const field = findFieldByKey(keystaticConfig, key);
-    assert.ok(field, `existe el campo ${key}`);
-    assert.match(field.description ?? '', new RegExp(AVISO), `${key} avisa que es obligatorio para publicar`);
-  }
-  assert.match(JSON.stringify(keystaticConfig), /se guarda igual como borrador/);
+test('S3: Keystatic acepta una ficha sin datos editoriales, con solo el identificador de archivo', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'recetario-vacio-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const recetas = path.join(root, 'src/content/recetas');
+  fs.mkdirSync(recetas, { recursive: true });
+  fs.writeFileSync(path.join(recetas, 'sin-titulo.md'), '---\n{}\n---\n');
+  const ficha = await createReader(root, keystaticConfig).collections.recetas.readOrThrow('sin-titulo');
+  assert.equal(ficha.titulo, '');
+  assert.equal(ficha.estado, 'borrador');
+  assert.equal(ficha.imagenPrincipal.archivo, null);
+  assert.deepEqual(ficha.ingredientes, []);
+  assert.deepEqual(ficha.pasos, []);
 });
 
-test('S3: el esquema cubre ingredientes híbridos y fotos de paso con advertencia anti-IA', () => {
-  const serial = JSON.stringify(findFieldByKey(keystaticConfig, 'ingredientes'));
-  for (const prop of ['cantidad', 'unidad', 'nombre', 'nota', 'texto']) {
-    assert.ok(serial.includes(prop), `ingredientes híbridos incluyen ${prop}`);
+test('S3: el esquema admite ingredientes planos y fotos hermanas con advertencia anti-IA', () => {
+  const { ingredientes, pasos, imagenPrincipal } = keystaticConfig.collections.recetas.schema;
+  assert.deepEqual(Object.keys(ingredientes.element.fields).sort(), ['cantidad', 'nombre', 'nota', 'texto', 'unidad']);
+  const foto = pasos.element.fields.foto;
+  assert.match(foto.description, /IA/);
+  assert.deepEqual(Object.keys(foto.fields).sort(), ['alt', 'archivo', 'autor', 'generadaConIA', 'licencia', 'origen']);
+  for (const [grupo, prefix, nombre] of [[imagenPrincipal, 'imagenPrincipal/archivo', 'plato.webp'], [foto, 'pasos/0/foto/archivo', 'paso-1.webp']]) {
+    const data = Uint8Array.of(1, 2);
+    const archivo = grupo.fields.archivo;
+    const value = archivo.parse(nombre, { slug: 'prueba', asset: data });
+    assert.deepEqual(archivo.serialize(value, { slug: 'prueba', suggestedFilenamePrefix: prefix }),
+      { value: nombre, asset: { filename: nombre, content: data } });
   }
-  const pasosSerial = JSON.stringify(findFieldByKey(keystaticConfig, 'pasos'));
-  for (const prop of ['archivo', 'origen', 'autor', 'licencia', 'alt']) {
-    assert.ok(pasosSerial.includes(prop), `foto de paso incluye ${prop}`);
-  }
-  assert.match(
-    JSON.stringify(keystaticConfig),
-    /IA/,
-    'el esquema advierte contra imágenes generadas con IA'
-  );
 });
 
-test('S3: productos de estación referencian los 12 productos del catálogo argentino', () => {
-  const catalog = loadSeasonalityCatalog();
-  assert.equal(catalog.productos.length, 12);
-  const serial = JSON.stringify(keystaticConfig);
-  for (const prod of catalog.productos) {
-    assert.ok(serial.includes(prod.id), `opciones incluyen ${prod.id}`);
-  }
+test('S3: productos de estación solo acepta referencias del catálogo argentino', () => {
+  const field = keystaticConfig.collections.recetas.schema.productosEstacion;
+  const ids = loadSeasonalityCatalog().productos.map(p => p.id);
+  assert.equal(ids.length, 12);
+  assert.deepEqual(field.reader.parse(ids), ids);
+  assert.throws(() => field.reader.parse(['desconocido']));
 });
 
 test('S3: isKeystaticAllowedInEnv solo permite development', () => {
